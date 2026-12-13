@@ -1,21 +1,25 @@
 name: Publish
 
-# Builds the signed pkg repository of os-10sense from the packages under
-# releases/ and publishes it on GitHub Pages (pkg.10sense.org).
+# Builds the signed pkg repository of os-10sense from the packages on the
+# `packages` branch and publishes it on GitHub Pages (pkg.10sense.org).
 #
-# The source repo's release workflow pushes releases/v<version>/ (the package
-# and its SHA256SUMS) to main with a deploy key that can write to this repo
-# only; that push starts this workflow. A manual run rebuilds the same
-# repository.
+# The source repo's release workflow replaces the `packages` branch (one
+# commit holding releases/v<version>/ for the five newest versions: the
+# package and its SHA256SUMS) with a deploy key that can write to that branch
+# only. That push runs packages-pushed.yml, which has no secrets and only
+# starts this workflow on main. This workflow always runs on main, the only
+# ref allowed to use the `signing` environment, and reads the packages from
+# the branch. A manual run rebuilds the same repository; a change to this
+# workflow, the keys or the static files on main does too.
 #
 # The catalog is rebuilt from scratch every time, from everything under
-# releases/, so nothing has to be kept in step by hand.
+# releases/ on the packages branch, so nothing has to be kept in step by hand.
 
 on:
+  workflow_dispatch:
   push:
     branches: [main]
-    paths: ['releases/**']
-  workflow_dispatch:
+    paths: ['.github/workflows/publish.yml', 'keys/**', 'static/**']
 
 permissions:
   contents: read
@@ -31,20 +35,31 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # PKG_SIGNING_KEY is a secret of this environment, which only main may use.
+    environment: signing
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: packages
+          path: packages
+          persist-credentials: false
 
-      # Every release directory, each checked against its own SHA256SUMS. A
+      # Every release directory on the packages branch, each checked against its own SHA256SUMS. A
       # bad checksum fails the run rather than silently dropping a version from
       # the catalog.
       - name: Collect the released packages
         run: |
           set -eu
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error::Publish only runs on main"
+            exit 1
+          fi
           mkdir -p site/All
           found=0
-          for dir in $(printf '%s\n' releases/v*/ | sort); do
+          for dir in $(printf '%s\n' packages/releases/v*/ | sort); do
             [ -d "$dir" ] || continue
             (cd "$dir" && sha256sum --strict -c SHA256SUMS)
             cp "$dir"/*.pkg site/All/
@@ -52,7 +67,7 @@ jobs:
             found=1
           done
           if [ "$found" = 0 ]; then
-            echo "::error::No releases/v*/ directory found"
+            echo "::error::No packages/releases/v*/ directory found"
             exit 1
           fi
 
