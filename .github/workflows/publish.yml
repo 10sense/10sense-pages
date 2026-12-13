@@ -1,0 +1,129 @@
+name: Publish
+
+# Builds the signed pkg repository of os-10sense from every release of the
+# source repo and publishes it on GitHub Pages (pkg.10sense.org).
+#
+# The source repo's release workflow sends `os-unsense-released` after it has
+# created a release; a manual run rebuilds the same repository.
+#
+# The catalog is rebuilt from scratch every time, from the release assets, so
+# this repo holds no packages and nothing has to be kept in step by hand.
+
+on:
+  repository_dispatch:
+    types: [os-unsense-released]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  SOURCE_REPO: peterzen/unsense
+  FREEBSD_RELEASE: '15.0'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Every published (not draft) release, each checked against its own
+      # SHA256SUMS. A release without a package or with a bad checksum fails
+      # the run rather than silently dropping a version from the catalog.
+      # SOURCE_TOKEN is only needed while the source repo is private.
+      - name: Download the released packages
+        env:
+          GH_TOKEN: ${{ secrets.SOURCE_TOKEN || github.token }}
+        run: |
+          set -eu
+          mkdir -p site/All
+          gh release list -R "$SOURCE_REPO" --limit 1000 \
+            --json tagName,isDraft --jq '.[] | select(.isDraft | not) | .tagName' > tags
+          if [ ! -s tags ]; then
+            echo "::error::$SOURCE_REPO has no releases"
+            exit 1
+          fi
+          while read -r tag; do
+            dir=$(mktemp -d)
+            gh release download "$tag" -R "$SOURCE_REPO" -D "$dir" \
+              -p 'os-10sense-*.pkg' -p SHA256SUMS
+            (cd "$dir" && sha256sum --strict -c SHA256SUMS)
+            cp "$dir"/*.pkg site/All/
+            echo "$tag: $(cd "$dir" && ls -- *.pkg)"
+          done < tags
+
+      # pkg only exists on FreeBSD. The private key reaches the VM as an
+      # environment variable, is written to a 0600 file, used and removed.
+      # Before signing, the key is checked against keys/10sense.pub, the
+      # public key the plugin ships (its sha256 is the trusted fingerprint).
+      - name: Sign the catalog on FreeBSD
+        uses: vmactions/freebsd-vm@811efaaac0668df8bfb8308c3ec997b5ab50037b # v1.6.0
+        env:
+          PKG_SIGNING_KEY: ${{ secrets.PKG_SIGNING_KEY }}
+        with:
+          release: ${{ env.FREEBSD_RELEASE }}
+          envs: PKG_SIGNING_KEY
+          copyback: true
+          prepare: |
+            set -eu
+            env ASSUME_ALWAYS_YES=yes pkg bootstrap -f
+            test -x /usr/local/sbin/pkg
+          run: |
+            set -eu
+            if [ -z "${PKG_SIGNING_KEY:-}" ]; then
+              echo "PKG_SIGNING_KEY is not set" >&2
+              exit 1
+            fi
+            umask 077
+            key=$(mktemp)
+            trap 'rm -f "$key"' EXIT
+            printf '%s\n' "$PKG_SIGNING_KEY" > "$key"
+            if ! openssl rsa -in "$key" -pubout 2>/dev/null | cmp -s - keys/10sense.pub; then
+              echo "PKG_SIGNING_KEY does not match keys/10sense.pub" >&2
+              exit 1
+            fi
+            umask 022
+            pkg repo site "$key"
+            rm -f "$key"
+            # Check the result the way a firewall would: a fingerprints repo
+            # pointing at this directory must accept the signed catalog.
+            mkdir -p /tmp/fp/trusted /tmp/fp/revoked
+            printf 'function: "sha256"\nfingerprint: "%s"\n' \
+              "$(sha256 -q keys/10sense.pub)" > /tmp/fp/trusted/10sense
+            mkdir -p /tmp/repos
+            printf '10sense: { url: "file://%s/site", signature_type: "fingerprints", fingerprints: "/tmp/fp", enabled: yes }\n' \
+              "$PWD" > /tmp/repos/10sense.conf
+            pkg -R /tmp/repos update -f -r 10sense
+            pkg -R /tmp/repos rquery -r 10sense '%n-%v'
+
+      - name: Add the static files
+        run: |
+          set -eu
+          cp static/* site/
+          cp keys/10sense.pub site/
+          ls -la site
+
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
