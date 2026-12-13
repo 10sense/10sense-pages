@@ -3,18 +3,21 @@
 The signed pkg repository of the os-10sense OPNsense plugin, served at
 https://pkg.10sense.org/.
 
-`.github/workflows/publish.yml` rebuilds it from every release of the source
-repo whenever that repo's release workflow dispatches `os-unsense-released`
-(or on a manual run). It downloads each release's `os-10sense-*.pkg`, checks it
-against the release's `SHA256SUMS`, signs the catalog with `pkg repo` on
-FreeBSD and deploys it to GitHub Pages.
+`.github/workflows/publish.yml` rebuilds it from the packages under
+`releases/` whenever they change on `main` (or on a manual run). It checks each
+`releases/v<version>/` against its `SHA256SUMS`, signs the catalog with
+`pkg repo` on FreeBSD and deploys it to GitHub Pages.
+
+`releases/v<version>/` holds `os-10sense-<version>.pkg` and `SHA256SUMS`. The
+release workflow of peterzen/unsense pushes it through a deploy key with write
+access to this repo only; nobody needs to add it by hand.
 
 ## Secrets and files
 
 | Name | What |
 | --- | --- |
 | `PKG_SIGNING_KEY` (secret) | RSA private key (PEM) that signs the catalog |
-| `SOURCE_TOKEN` (secret) | Read access to the source repo's releases, while it is private |
+| `releases/v<version>/` | A released package and its `SHA256SUMS`, pushed by the source repo |
 | `keys/10sense.pub` | The matching public key. Firewalls trust its sha256 fingerprint |
 | `static/10sense.conf` | The pkg repository configuration a firewall uses |
 

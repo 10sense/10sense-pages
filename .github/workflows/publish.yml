@@ -1,17 +1,20 @@
 name: Publish
 
-# Builds the signed pkg repository of os-10sense from every release of the
-# source repo and publishes it on GitHub Pages (pkg.10sense.org).
+# Builds the signed pkg repository of os-10sense from the packages under
+# releases/ and publishes it on GitHub Pages (pkg.10sense.org).
 #
-# The source repo's release workflow sends `os-unsense-released` after it has
-# created a release; a manual run rebuilds the same repository.
+# The source repo's release workflow pushes releases/v<version>/ (the package
+# and its SHA256SUMS) to main with a deploy key that can write to this repo
+# only; that push starts this workflow. A manual run rebuilds the same
+# repository.
 #
-# The catalog is rebuilt from scratch every time, from the release assets, so
-# this repo holds no packages and nothing has to be kept in step by hand.
+# The catalog is rebuilt from scratch every time, from everything under
+# releases/, so nothing has to be kept in step by hand.
 
 on:
-  repository_dispatch:
-    types: [os-unsense-released]
+  push:
+    branches: [main]
+    paths: ['releases/**']
   workflow_dispatch:
 
 permissions:
@@ -22,7 +25,6 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  SOURCE_REPO: peterzen/unsense
   FREEBSD_RELEASE: '15.0'
 
 jobs:
@@ -34,30 +36,25 @@ jobs:
         with:
           persist-credentials: false
 
-      # Every published (not draft) release, each checked against its own
-      # SHA256SUMS. A release without a package or with a bad checksum fails
-      # the run rather than silently dropping a version from the catalog.
-      # SOURCE_TOKEN is only needed while the source repo is private.
-      - name: Download the released packages
-        env:
-          GH_TOKEN: ${{ secrets.SOURCE_TOKEN || github.token }}
+      # Every release directory, each checked against its own SHA256SUMS. A
+      # bad checksum fails the run rather than silently dropping a version from
+      # the catalog.
+      - name: Collect the released packages
         run: |
           set -eu
           mkdir -p site/All
-          gh release list -R "$SOURCE_REPO" --limit 1000 \
-            --json tagName,isDraft --jq '.[] | select(.isDraft | not) | .tagName' > tags
-          if [ ! -s tags ]; then
-            echo "::error::$SOURCE_REPO has no releases"
-            exit 1
-          fi
-          while read -r tag; do
-            dir=$(mktemp -d)
-            gh release download "$tag" -R "$SOURCE_REPO" -D "$dir" \
-              -p 'os-10sense-*.pkg' -p SHA256SUMS
+          found=0
+          for dir in $(printf '%s\n' releases/v*/ | sort); do
+            [ -d "$dir" ] || continue
             (cd "$dir" && sha256sum --strict -c SHA256SUMS)
             cp "$dir"/*.pkg site/All/
-            echo "$tag: $(cd "$dir" && ls -- *.pkg)"
-          done < tags
+            echo "$dir: $(cd "$dir" && ls -- *.pkg)"
+            found=1
+          done
+          if [ "$found" = 0 ]; then
+            echo "::error::No releases/v*/ directory found"
+            exit 1
+          fi
 
       # pkg only exists on FreeBSD. The private key reaches the VM as an
       # environment variable, is written to a 0600 file, used and removed.
