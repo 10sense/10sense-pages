@@ -1,9 +1,12 @@
+---
+layout: null
+---
 <!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>10sense.github.io/pkg</title>
+<title>10sense.github.io/pkg: os-10sense {{ site.data.release.version }}</title>
 <style>
   body { margin: 0; padding: 2rem; background: #000; color: #0f0; font-family: "Courier New", Courier, monospace; }
   main { max-width: 60rem; margin: 0 auto; }
@@ -13,7 +16,7 @@
 </head>
 <body>
 <main>
-<h1>os-10sense</h1>
+<h1>os-10sense {{ site.data.release.version }}</h1>
 <p>Run as root on your OPNsense firewall:</p>
 <pre>
 mkdir -p /usr/local/etc/pkg/fingerprints/10sense/trusted

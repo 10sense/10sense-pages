@@ -134,13 +134,47 @@ jobs:
             pkg -R /tmp/repos update -f -r 10sense
             pkg -R /tmp/repos rquery -r 10sense '%n-%v'
 
+      # The current release is the one named in release.json, which the
+      # source repo's release workflow writes on the packages branch. A branch
+      # written before it did so has none; then the highest version is used.
+      # The value lands in HTML and a file name, so it must be a plain dotted
+      # number, and its package must be in the catalog.
+      - name: Pick the current release
+        run: |
+          set -eu
+          if [ -f packages/release.json ]; then
+            version=$(jq -r .version packages/release.json)
+          else
+            echo "::warning::packages/release.json is missing; using the highest version on the branch."
+            version=$(ls site/All | sed -n 's/^os-10sense-\(.*\)\.pkg$/\1/p' | sort -V | tail -n 1)
+          fi
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+(\.[0-9]+)*$'; then
+            echo "::error::'$version' is not a valid package version"
+            exit 1
+          fi
+          if [ ! -f "site/All/os-10sense-$version.pkg" ]; then
+            echo "::error::os-10sense-$version.pkg is not on the packages branch"
+            exit 1
+          fi
+          mkdir -p static/_data
+          jq -n --arg v "$version" '{version: $v}' > static/_data/release.json
+          echo "Current release: $version"
+
+      # The install page is a Jekyll template rendered with the release above.
+      - name: Render the static files
+        uses: actions/jekyll-build-pages@44a6e6beabd48582f863aeeb6cb2151cc1716697 # v1.0.13
+        with:
+          source: ./static
+          destination: ./_site
+
       - name: Add the static files
         run: |
           set -eu
-          cp static/* site/
+          cp -R _site/. site/
           cp keys/10sense.pub site/
           # A fixed URL for the first install: pkg add https://10sense.github.io/pkg/os-10sense.pkg
-          cp "$(ls site/All/os-10sense-*.pkg | sort -V | tail -n 1)" site/os-10sense.pkg
+          version=$(jq -r .version static/_data/release.json)
+          cp "site/All/os-10sense-$version.pkg" site/os-10sense.pkg
           ls -la site
 
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0

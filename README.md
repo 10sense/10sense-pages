@@ -8,7 +8,8 @@ https://pkg.10sense.org/.
 1. The release workflow of peterzen/unsense replaces the `packages` branch of
    this repo. The branch always has exactly one commit (an orphan, force-pushed
    each time) holding `releases/v<version>/` for the five newest versions, each
-   with `os-10sense-<version>.pkg` and `SHA256SUMS`, plus a copy of
+   with `os-10sense-<version>.pkg` and `SHA256SUMS`, `release.json` naming
+   the version just released, and a copy of
    `.github/workflows/packages-pushed.yml`. The push uses a deploy key with
    write access to this repo; nobody needs to add packages by hand.
 2. That push runs `.github/workflows/packages-pushed.yml`. It has no secrets
@@ -16,7 +17,9 @@ https://pkg.10sense.org/.
 3. `.github/workflows/publish.yml` runs on `main` in the `signing`
    environment. It reads the packages from the `packages` branch, checks each
    `releases/v<version>/` against its `SHA256SUMS`, signs the catalog with
-   `pkg repo` on FreeBSD and deploys it to GitHub Pages. It also runs on a
+   `pkg repo` on FreeBSD, renders the install page in `static/` with Jekyll
+   (`actions/jekyll-build-pages`) for the release named in `release.json`,
+   and deploys it all to GitHub Pages. It also runs on a
    manual dispatch, and when `main` changes the workflow, `keys/` or `static/`.
 
 ## Why it is built this way
@@ -42,6 +45,8 @@ them. Therefore:
 | `packages` branch | One commit with the last five released packages and their `SHA256SUMS`, written by the source repo |
 | `keys/10sense.pub` | The matching public key. Firewalls trust its sha256 fingerprint |
 | `static/10sense.conf` | The pkg repository configuration a firewall uses |
+| `static/index.html` | The install page, a Jekyll template; `{{ site.data.release.version }}` is the current release |
+| `release.json` (on the `packages` branch) | The current release, written by the source repo. It picks the version shown on the page and served at `/os-10sense.pkg`; without it, the highest version is used |
 
 The workflow refuses to sign when the key does not match `keys/10sense.pub`.
 

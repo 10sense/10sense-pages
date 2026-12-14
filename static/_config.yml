@@ -1,0 +1,9 @@
+# Jekyll configuration for the install page. publish.yml renders static/ with
+# actions/jekyll-build-pages after writing _data/release.json from the
+# packages branch; files without front matter (10sense.conf) are copied
+# as they are.
+title: 10sense.github.io/pkg
+# No theme: the page carries its own markup and must not get a layout.
+theme: null
+exclude:
+  - README.md
