@@ -1,7 +1,7 @@
 name: Publish
 
 # Builds the signed pkg repository of os-10sense from the packages on the
-# `packages` branch and publishes it on GitHub Pages (pkg.10sense.org).
+# `packages` branch and publishes it on GitHub Pages (10sense.github.io/pkg).
 #
 # The source repo's release workflow replaces the `packages` branch (one
 # commit holding releases/v<version>/ for the five newest versions: the
