@@ -15,7 +15,18 @@
 <main>
 <h1>os-10sense</h1>
 <p>Run as root on your OPNsense firewall:</p>
-<pre>pkg add https://10sense.github.io/pkg/os-10sense.pkg</pre>
+<pre>
+mkdir -p /usr/local/etc/pkg/fingerprints/10sense/trusted
+  
+printf 'function: "sha256"\nfingerprint: "97ed84ad72e1c098f92bf0f184d7a484e097b24395e8a5663466c611f4971545"\n' > \
+  /usr/local/etc/pkg/fingerprints/10sense/trusted/pkg.10sense.org
+  
+fetch -o /usr/local/etc/pkg/repos/10sense.conf https://10sense.github.io/pkg/10sense.conf
+  
+pkg update -f -r 10sense
+
+pkg install  os-10sense
+</pre>
 </main>
 </body>
 </html>
