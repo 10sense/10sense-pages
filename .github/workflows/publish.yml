@@ -142,6 +142,8 @@ jobs:
           set -eu
           cp static/* site/
           cp keys/10sense.pub site/
+          # A fixed URL for the first install: pkg add https://10sense.github.io/pkg/os-10sense.pkg
+          cp "$(ls site/All/os-10sense-*.pkg | sort -V | tail -n 1)" site/os-10sense.pkg
           ls -la site
 
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
