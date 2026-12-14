@@ -1,7 +1,7 @@
 # 10sense-pages
 
 The signed pkg repository of the os-10sense OPNsense plugin, served at
-https://pkg.10sense.org/.
+https://10sense.github.io/pkg/.
 
 ## How a release gets here
 
