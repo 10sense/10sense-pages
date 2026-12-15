@@ -138,10 +138,20 @@ jobs:
           release: ${{ env.FREEBSD_RELEASE }}
           envs: PKG_SIGNING_KEY
           copyback: true
+          # pkg bootstrap installs whatever pkg FreeBSD currently ships; it
+          # cannot be pinned. The version is logged, and a new major version
+          # stops the publish: firewalls (pkg 2.8 on OPNsense 26.7) must be
+          # able to read the catalog it writes. Check that before raising it.
           prepare: |
             set -eu
             env ASSUME_ALWAYS_YES=yes pkg bootstrap -f
             test -x /usr/local/sbin/pkg
+            v=$(pkg -v)
+            echo "pkg $v"
+            case "$v" in
+              2.*) ;;
+              *) echo "pkg $v is not 2.x: check that OPNsense can read its catalog, then update this check" >&2; exit 1 ;;
+            esac
           run: |
             set -eu
             if [ -z "${PKG_SIGNING_KEY:-}" ]; then
