@@ -199,14 +199,15 @@ jobs:
       - id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
 
-  # A GitHub release of this repo for the version just published, numbered
-  # from the release pipeline (release.json on the packages branch, or the
-  # highest version when it is missing) and carrying the package as an asset.
+  # A GitHub release of this repo, v<version>, with the package attached, for
+  # every version on the packages branch. Versions come from the release
+  # pipeline. Every version is covered, not just the current one, because a
+  # queued Publish run is cancelled when a newer one queues behind it, so a
+  # version released shortly before another would otherwise never get one.
   # It runs after the deploy, so a release only exists for a version that is
   # live. It is a separate job so that `contents: write` never reaches the job
-  # that holds the signing key. A rerun for a version that already has a
-  # release only replaces its package, which the SHA256SUMS check keeps
-  # identical to the one on the packages branch.
+  # that holds the signing key. An existing release is left alone; the
+  # current one (release.json) is marked latest.
   release:
     needs: [build, deploy]
     runs-on: ubuntu-latest
@@ -216,36 +217,52 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      VERSION: ${{ needs.build.outputs.version }}
+      CURRENT: ${{ needs.build.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: packages
           persist-credentials: false
-      - name: Create or update the release
+      - name: Create the missing releases
         run: |
           set -eu
-          if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+(\.[0-9]+)*$'; then
-            echo "::error::'$VERSION' is not a valid package version"
-            exit 1
-          fi
-          tag=v$VERSION
-          dir=releases/$tag
-          (cd "$dir" && sha256sum --strict -c SHA256SUMS)
-          pkg=$dir/os-10sense-$VERSION.pkg
-          if [ ! -f "$pkg" ]; then
-            echo "::error::$pkg is not on the packages branch"
-            exit 1
-          fi
-          if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" --clobber "$pkg"
-            exit 0
-          fi
-          sum=$(sha256sum "$pkg" | cut -d' ' -f1)
-          notes=$(printf 'os-10sense %s\n\nInstall: `pkg add https://10sense.github.io/pkg/os-10sense.pkg`\n\nSHA256: `%s`\n' "$VERSION" "$sum")
+          source=
           if [ -f release.json ]; then
             source=$(jq -r '.source // empty' release.json)
-            [ -z "$source" ] || notes=$(printf '%s\nBuilt from %s\n' "$notes" "$source")
           fi
-          # The tag lands on the head of main, the commit this run published from.
-          gh release create "$tag" --target "$GITHUB_SHA" --title "$tag" --notes "$notes" --latest "$pkg"
+          # Oldest first, so the newest is created last.
+          for dir in $(printf '%s\n' releases/v*/ | sort -V); do
+            [ -d "$dir" ] || continue
+            tag=$(basename "$dir")
+            version=${tag#v}
+            if ! printf '%s' "$version" | grep -Eq '^[0-9]+(\.[0-9]+)*$'; then
+              echo "::warning::Skipping $dir: '$version' is not a valid package version"
+              continue
+            fi
+            if gh release view "$tag" >/dev/null 2>&1; then
+              echo "$tag: release exists"
+              continue
+            fi
+            (cd "$dir" && sha256sum --strict -c SHA256SUMS)
+            pkg=$dir/os-10sense-$version.pkg
+            if [ ! -f "$pkg" ]; then
+              echo "::error::$pkg is not on the packages branch"
+              exit 1
+            fi
+            sum=$(sha256sum "$pkg" | cut -d' ' -f1)
+            notes=$(printf 'os-10sense %s\n\nSHA256: `%s`\n' "$version" "$sum")
+            if [ "$version" = "$CURRENT" ]; then
+              latest=true
+              notes=$(printf '%s\n\nInstall: `pkg add https://10sense.github.io/pkg/os-10sense.pkg`\n' "$notes")
+              [ -z "$source" ] || notes=$(printf '%s\n\nBuilt from %s\n' "$notes" "$source")
+            else
+              latest=false
+            fi
+            # The tag lands on the head of main, the commit this run published from.
+            gh release create "$tag" --target "$GITHUB_SHA" --title "$tag" \
+              --notes "$notes" --latest="$latest" "$pkg"
+            echo "$tag: release created"
+          done
+          # The current release may already exist (a rerun, or a rollback to
+          # an older version); make sure it is the one marked latest.
+          gh release edit "v$CURRENT" --latest
