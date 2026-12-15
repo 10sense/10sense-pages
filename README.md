@@ -23,13 +23,6 @@ https://10sense.github.io/pkg/.
    (`actions/jekyll-build-pages`) for the release named in `release.json`,
    and deploys it all to GitHub Pages. It also runs on a
    manual dispatch, and when `main` changes the workflow, `keys/` or `static/`.
-4. After the deploy, the `release` job of the same workflow creates a GitHub
-   release `v<version>` of this repo, with the verified
-   `os-10sense-<version>.pkg` attached, for each version in the catalog that
-   has none yet, and
-   marks the one in `release.json` as latest. Existing releases are left
-   alone. The job has `contents: write` but no access to the `signing`
-   environment.
 
 ## Why it is built this way
 
