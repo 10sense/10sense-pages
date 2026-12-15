@@ -34,6 +34,8 @@ jobs:
     timeout-minutes: 30
     # PKG_SIGNING_KEY is a secret of this environment, which only main may use.
     environment: signing
+    outputs:
+      version: ${{ steps.release.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -140,6 +142,7 @@ jobs:
       # The value lands in HTML and a file name, so it must be a plain dotted
       # number, and its package must be in the catalog.
       - name: Pick the current release
+        id: release
         run: |
           set -eu
           if [ -f packages/release.json ]; then
@@ -159,6 +162,7 @@ jobs:
           mkdir -p static/_data
           jq -n --arg v "$version" '{version: $v}' > static/_data/release.json
           echo "Current release: $version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
       # The install page is a Jekyll template rendered with the release above.
       - name: Render the static files
@@ -194,3 +198,54 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
+  # A GitHub release of this repo for the version just published, numbered
+  # from the release pipeline (release.json on the packages branch, or the
+  # highest version when it is missing) and carrying the package as an asset.
+  # It runs after the deploy, so a release only exists for a version that is
+  # live. It is a separate job so that `contents: write` never reaches the job
+  # that holds the signing key. A rerun for a version that already has a
+  # release only replaces its package, which the SHA256SUMS check keeps
+  # identical to the one on the packages branch.
+  release:
+    needs: [build, deploy]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: packages
+          persist-credentials: false
+      - name: Create or update the release
+        run: |
+          set -eu
+          if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+(\.[0-9]+)*$'; then
+            echo "::error::'$VERSION' is not a valid package version"
+            exit 1
+          fi
+          tag=v$VERSION
+          dir=releases/$tag
+          (cd "$dir" && sha256sum --strict -c SHA256SUMS)
+          pkg=$dir/os-10sense-$VERSION.pkg
+          if [ ! -f "$pkg" ]; then
+            echo "::error::$pkg is not on the packages branch"
+            exit 1
+          fi
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" --clobber "$pkg"
+            exit 0
+          fi
+          sum=$(sha256sum "$pkg" | cut -d' ' -f1)
+          notes=$(printf 'os-10sense %s\n\nInstall: `pkg add https://10sense.github.io/pkg/os-10sense.pkg`\n\nSHA256: `%s`\n' "$VERSION" "$sum")
+          if [ -f release.json ]; then
+            source=$(jq -r '.source // empty' release.json)
+            [ -z "$source" ] || notes=$(printf '%s\nBuilt from %s\n' "$notes" "$source")
+          fi
+          # The tag lands on the head of main, the commit this run published from.
+          gh release create "$tag" --target "$GITHUB_SHA" --title "$tag" --notes "$notes" --latest "$pkg"
