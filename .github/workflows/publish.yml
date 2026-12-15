@@ -18,6 +18,16 @@ name: Publish
 
 on:
   workflow_dispatch:
+  # A merged change to what goes into the site redeploys it. Only pushes to
+  # main: a push to the packages branch starts Publish through
+  # packages-pushed.yml instead, and the signing environment refuses every
+  # other ref anyway.
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/publish.yml
+      - keys/**
+      - static/**
 
 permissions:
   contents: read
