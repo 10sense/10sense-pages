@@ -16,14 +16,17 @@ https://10sense.github.io/pkg/.
    and only starts Publish on `main`.
 3. `.github/workflows/publish.yml` runs on `main` in the `signing`
    environment. It reads the packages from the `packages` branch, checks each
-   `releases/v<version>/` against its `SHA256SUMS`, signs the catalog with
+   `releases/v<version>/` against its `SHA256SUMS` and checks that each package
+   is byte-identical to the asset of the same name on the `v<version>` release
+   of 10sense/10sense (see below), signs the catalog with
    `pkg repo` on FreeBSD, renders the install page in `static/` with Jekyll
    (`actions/jekyll-build-pages`) for the release named in `release.json`,
    and deploys it all to GitHub Pages. It also runs on a
    manual dispatch, and when `main` changes the workflow, `keys/` or `static/`.
 4. After the deploy, the `release` job of the same workflow creates a GitHub
-   release `v<version>` of this repo, with `os-10sense-<version>.pkg`
-   attached, for each version on the `packages` branch that has none yet, and
+   release `v<version>` of this repo, with the verified
+   `os-10sense-<version>.pkg` attached, for each version in the catalog that
+   has none yet, and
    marks the one in `release.json` as latest. Existing releases are left
    alone. The job has `contents: write` but no access to the `signing`
    environment.
@@ -42,6 +45,14 @@ them. Therefore:
   deploy key cannot bypass it. The deploy key can therefore write the
   `packages` branch only.
 - Publish refuses to run on any ref but `main`.
+- `SHA256SUMS` comes from the same branch as the package, so it proves
+  integrity, not origin. Publish therefore only signs a package that is
+  byte-identical to the asset on the matching release of 10sense/10sense
+  (`SOURCE_REPO` in `publish.yml`), which only that repo's release workflow on
+  `main` can create. A package that differs fails the run. A version with no
+  such release is left out of the catalog with a warning, so deleting a source
+  release withdraws that version on the next publish. The deploy key alone
+  cannot get anything signed.
 
 ## Secrets and files
 
