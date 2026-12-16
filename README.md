@@ -41,11 +41,18 @@ them. Therefore:
 - `SHA256SUMS` comes from the same branch as the package, so it proves
   integrity, not origin. Publish therefore only signs a package that is
   byte-identical to the asset on the matching release of 10sense/10sense
-  (`SOURCE_REPO` in `publish.yml`), which only that repo's release workflow on
-  `main` can create. A package that differs fails the run. A version with no
-  such release is left out of the catalog with a warning, so deleting a source
-  release withdraws that version on the next publish. The deploy key alone
-  cannot get anything signed.
+  (`SOURCE_REPO` in `publish.yml`). A package that differs fails the run. A
+  version with no such release is left out of the catalog with a warning, so
+  deleting a source release withdraws that version on the next publish.
+- A release asset alone does not prove the release workflow built it: anyone
+  with write access to 10sense/10sense can upload one by hand. Publish also
+  requires a build provenance attestation signed for that repo's
+  `release.yml` running on `main` (`gh attestation verify`), which the release
+  job makes before it creates the release. A package without one fails the
+  run. The packages released before attestations (0.8, 0.9, 0.11, 0.12) are
+  accepted by exact SHA-256 instead (`PRE_ATTESTATION_SHA256`). Neither the
+  deploy key nor write access to 10sense/10sense alone can get anything
+  signed.
 
 ## Secrets and files
 
