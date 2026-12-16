@@ -12,8 +12,8 @@ https://10sense.github.io/pkg/.
    `workflow_dispatch` on `main`, using a GitHub App token that can only
    start workflows in this repo. The dispatch carries no data.
 3. Publish runs on `main` in the `signing` environment. It lists the releases
-   of 10sense/10sense and takes the five newest by version that are
-   published, not prereleases, immutable, and carry the package. For each it
+   of 10sense/10sense and takes the newest by version that is
+   published, not a prerelease, immutable, and carries the package. It
    downloads the package and `SHA256SUMS`, checks one against the other, and
    verifies the package's attestation (see below). It signs the catalog with
    `pkg repo` on FreeBSD, renders the install page in `static/` with Jekyll
@@ -54,7 +54,7 @@ listing, download or check fails the run without retrying; rerun it.
 | `keys/10sense.pub` | The matching public key. Firewalls trust its sha256 fingerprint |
 | `static/10sense.conf` | The pkg repository configuration a firewall uses |
 | `static/index.html` | The install page, a Jekyll template; `{{ site.data.release.version }}` is the current release |
-| `KEEP` in `publish.yml` | How many versions the catalog holds (5) |
+| `KEEP` in `publish.yml` | How many versions the catalog holds (1: the OPNsense plugin page shows only one version per package, and not reliably the newest) |
 
 The workflow refuses to sign when the key does not match `keys/10sense.pub`.
 
