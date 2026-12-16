@@ -1,5 +1,7 @@
 # 10sense-pages
 
+[![Publish](https://github.com/10sense/pkg/actions/workflows/publish.yml/badge.svg)](https://github.com/10sense/pkg/actions/workflows/publish.yml)
+
 The signed pkg repository of the os-10sense OPNsense plugin, served at
 https://10sense.github.io/pkg/.
 
