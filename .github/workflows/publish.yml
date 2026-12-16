@@ -1,28 +1,27 @@
 name: Publish
 
-# Builds the signed pkg repository of os-10sense from the packages on the
-# `packages` branch and publishes it on GitHub Pages (10sense.github.io/pkg).
+# Builds the signed pkg repository of os-10sense from the newest releases of
+# SOURCE_REPO and publishes it on GitHub Pages (10sense.github.io/pkg).
 #
-# The source repo's release workflow replaces the `packages` branch (one
-# commit holding releases/v<version>/ for the five newest versions: the
-# package and its SHA256SUMS) with a deploy key that can write to that branch
-# only. That push runs packages-pushed.yml, which has no secrets and only
-# starts this workflow on main. This workflow always runs on main, the only
-# ref allowed to use the `signing` environment, and reads the packages from
-# the branch. A manual run rebuilds the same repository; a change to this
-# workflow, the keys or the static files on main does too.
+# The releases are the only input: this repo stores no packages. The source
+# repo's release workflow creates an immutable release v<version> holding the
+# package, its SHA256SUMS and a build provenance attestation, then starts
+# this workflow with a workflow_dispatch. The dispatch carries nothing: every
+# run lists the releases itself, so an extra or forged dispatch only rebuilds
+# the same verified catalog. This workflow always runs on main, the only ref
+# allowed to use the `signing` environment. A manual run rebuilds the same
+# repository; a change to this workflow, the keys or the static files on main
+# does too.
 #
-# The catalog is rebuilt from scratch every time, from every package under
-# releases/ on the packages branch that is identical to the asset of the same
-# name on a release of SOURCE_REPO and attested by its release workflow, so
-# nothing has to be kept in step by hand.
+# The catalog is rebuilt from scratch every time, from the KEEP newest
+# releases that carry a package, each verified (see "Collect and verify the
+# released packages"), so nothing has to be kept in step by hand. Deleting a
+# release withdraws that version on the next publish.
 
 on:
   workflow_dispatch:
   # A merged change to what goes into the site redeploys it. Only pushes to
-  # main: a push to the packages branch starts Publish through
-  # packages-pushed.yml instead, and the signing environment refuses every
-  # other ref anyway.
+  # main: the signing environment refuses every other ref anyway.
   push:
     branches: [main]
     paths:
@@ -39,7 +38,7 @@ concurrency:
 
 env:
   FREEBSD_RELEASE: '15.0'
-  # Every package must match an asset of a release of this repo and carry a
+  # The packages come from the releases of this repo, and each must carry a
   # build provenance attestation from its release workflow on main (see
   # "Collect and verify the released packages").
   SOURCE_REPO: 10sense/10sense
@@ -52,6 +51,8 @@ env:
     16bbaccfc7c1968d54df606196273d75adf4f571333e06bf146e3e0aba44657a
     e09d50cf378915c25a7346745a325abf7ea0de37d64f266a0248bb70b1728662
     4a8244aa77c91b9805ce2fb5cac178de3dec0aa6e52b77b26f4c6b367d33ece7
+  # How many versions the catalog holds: the newest by version number.
+  KEEP: '5'
 
 jobs:
   build:
@@ -63,34 +64,24 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: packages
-          path: packages
-          persist-credentials: false
 
-      # Every release directory on the packages branch, each checked against its
-      # own SHA256SUMS. A bad checksum fails the run rather than silently
-      # dropping a version from the catalog.
-      #
-      # SHA256SUMS comes from the same branch as the package, so it only shows
-      # the files are intact, not who made them: whoever holds the deploy key
-      # could write both. So each package must also be:
-      # 1. byte-identical to the asset of the same name on the v<version>
-      #    release of SOURCE_REPO. A package that differs fails the run. A
-      #    version with no such release or asset is left out of the catalog
-      #    with a warning, so a release deleted at the source is withdrawn
-      #    from firewalls on the next publish.
-      # 2. covered by a build provenance attestation signed for
-      #    SOURCE_WORKFLOW running on main, on a GitHub-hosted runner. A
-      #    release asset alone is not enough: anyone with write access to
-      #    SOURCE_REPO can upload one by hand, but only that workflow on main
-      #    can produce the attestation. A package without one fails the run,
-      #    except the few released before attestations, which are pinned by
-      #    SHA-256 in PRE_ATTESTATION_SHA256.
-      # The source repo and workflow are named here, not taken from
-      # release.json, because the branch cannot vouch for itself. Only
-      # os-10sense-<version>.pkg is taken from each directory.
+      # The KEEP newest releases of SOURCE_REPO by version number, counting
+      # only published (not draft), non-prerelease, immutable releases with a
+      # plain dotted v<version> tag. Immutable means the tag and assets can no
+      # longer change. From each, os-10sense-<version>.pkg and SHA256SUMS are
+      # downloaded, and the package must:
+      # 1. match SHA256SUMS, which only catches a damaged download;
+      # 2. carry a build provenance attestation signed for SOURCE_WORKFLOW
+      #    running on main, on a GitHub-hosted runner. A release asset alone
+      #    is not enough: anyone with write access to SOURCE_REPO can upload
+      #    one by hand, but only that workflow on main can produce the
+      #    attestation. The few packages released before attestations are
+      #    pinned by SHA-256 in PRE_ATTESTATION_SHA256 instead.
+      # A release without the package (some other release) is skipped. A
+      # failed listing or download, or a package that fails a check, fails
+      # the run rather than silently dropping a version from the catalog.
+      # There are no retries: rerun the workflow. The source repo and workflow are
+      # named here; nothing the run downloads can choose them.
       - name: Collect and verify the released packages
         env:
           GH_TOKEN: ${{ github.token }}
@@ -101,36 +92,37 @@ jobs:
             exit 1
           fi
           mkdir -p site/All
-          src=$RUNNER_TEMP/source
-          found=0
-          for dir in $(printf '%s\n' packages/releases/v*/ | sort -V); do
-            [ -d "$dir" ] || continue
-            tag=$(basename "$dir")
-            version=${tag#v}
-            if ! printf '%s' "$version" | grep -Eq '^[0-9]+(\.[0-9]+)*$'; then
-              echo "::warning::Skipping $dir: '$version' is not a valid package version"
-              continue
-            fi
+          # One line per eligible release: "<version> <asset names...>".
+          # A failed listing fails the run (no retries, by design).
+          list=$RUNNER_TEMP/releases.txt
+          gh api --paginate "repos/$SOURCE_REPO/releases?per_page=100" \
+            --jq '.[] | select(.draft == false and .prerelease == false and .immutable == true)
+                  | .tag_name + " " + ([.assets[].name] | join(" "))' > "$list"
+          dl=$RUNNER_TEMP/releases
+          kept=0
+          # Newest first. Tags that are not v<plain dotted number> are ignored.
+          for version in $(awk '{ print $1 }' "$list" | sed -n 's/^v//p' \
+                           | grep -E '^[0-9]+(\.[0-9]+)*$' | sort -V -r); do
+            [ "$kept" -lt "$KEEP" ] || break
+            tag=v$version
             name=os-10sense-$version.pkg
-            (cd "$dir" && sha256sum --strict -c SHA256SUMS)
-            if [ ! -f "$dir/$name" ]; then
-              echo "::error::$dir has no $name"
-              exit 1
-            fi
-            rm -rf "$src" && mkdir -p "$src"
-            if ! gh release download "$tag" -R "$SOURCE_REPO" -p "$name" -D "$src" 2>/dev/null \
-              || [ ! -f "$src/$name" ]; then
-              echo "::warning::$tag has no $name on a release of $SOURCE_REPO; left out of the catalog"
+            assets=" $(awk -v t="$tag" '$1 == t { $1 = ""; print }' "$list") "
+            case "$assets" in *" $name "*) has_pkg=1 ;; *) has_pkg=0 ;; esac
+            case "$assets" in *" SHA256SUMS "*) has_sums=1 ;; *) has_sums=0 ;; esac
+            if [ "$has_pkg$has_sums" != 11 ]; then
+              echo "::warning::$tag of $SOURCE_REPO has no $name and SHA256SUMS; skipped"
               continue
             fi
-            if ! cmp -s "$dir/$name" "$src/$name"; then
-              echo "::error::$dir/$name differs from the $tag release asset of $SOURCE_REPO"
-              exit 1
-            fi
+            # The assets are listed, so a failed download is an error, not a
+            # missing version.
+            dir=$dl/$tag
+            mkdir -p "$dir"
+            gh release download "$tag" -R "$SOURCE_REPO" -p "$name" -p SHA256SUMS -D "$dir"
+            (cd "$dir" && sha256sum --strict -c SHA256SUMS)
             sum=$(sha256sum "$dir/$name" | cut -d' ' -f1)
             case " $(echo $PRE_ATTESTATION_SHA256) " in
               *" $sum "*)
-                echo "$tag: $name matches $SOURCE_REPO; released before attestations, accepted by SHA-256"
+                echo "$tag: $name released before attestations, accepted by SHA-256"
                 ;;
               *)
                 if ! gh attestation verify "$dir/$name" \
@@ -138,17 +130,17 @@ jobs:
                   --signer-workflow "$SOURCE_WORKFLOW" \
                   --source-ref refs/heads/main \
                   --deny-self-hosted-runners >/dev/null; then
-                  echo "::error::$dir/$name has no build provenance attestation from $SOURCE_WORKFLOW on main"
+                  echo "::error::$tag: $name has no build provenance attestation from $SOURCE_WORKFLOW on main"
                   exit 1
                 fi
-                echo "$tag: $name matches $SOURCE_REPO and is attested by $SOURCE_WORKFLOW on main"
+                echo "$tag: $name attested by $SOURCE_WORKFLOW on main"
                 ;;
             esac
             cp "$dir/$name" site/All/
-            found=1
+            kept=$((kept + 1))
           done
-          if [ "$found" = 0 ]; then
-            echo "::error::No verified package on the packages branch"
+          if [ "$kept" = 0 ]; then
+            echo "::error::No release of $SOURCE_REPO carries a package"
             exit 1
           fi
 
@@ -228,28 +220,13 @@ jobs:
             pkg -R /tmp/repos update -f -r 10sense
             pkg -R /tmp/repos rquery -r 10sense '%n-%v'
 
-      # The current release is the one named in release.json, which the
-      # source repo's release workflow writes on the packages branch. A branch
-      # written before it did so has none; then the highest version is used.
-      # The value lands in HTML and a file name, so it must be a plain dotted
-      # number, and its package must be in the catalog, i.e. verified.
+      # The current release is the highest version in the catalog. To roll
+      # back, delete the bad release and publish again. The value lands in
+      # HTML and a file name; it is a plain dotted number, checked above.
       - name: Pick the current release
         run: |
           set -eu
-          if [ -f packages/release.json ]; then
-            version=$(jq -r .version packages/release.json)
-          else
-            echo "::warning::packages/release.json is missing; using the highest version on the branch."
-            version=$(ls site/All | sed -n 's/^os-10sense-\(.*\)\.pkg$/\1/p' | sort -V | tail -n 1)
-          fi
-          if ! printf '%s' "$version" | grep -Eq '^[0-9]+(\.[0-9]+)*$'; then
-            echo "::error::'$version' is not a valid package version"
-            exit 1
-          fi
-          if [ ! -f "site/All/os-10sense-$version.pkg" ]; then
-            echo "::error::os-10sense-$version.pkg is not in the catalog: missing from the packages branch, or not on a release of $SOURCE_REPO"
-            exit 1
-          fi
+          version=$(ls site/All | sed -n 's/^os-10sense-\(.*\)\.pkg$/\1/p' | sort -V | tail -n 1)
           mkdir -p static/_data
           jq -n --arg v "$version" '{version: $v}' > static/_data/release.json
           echo "Current release: $version"
