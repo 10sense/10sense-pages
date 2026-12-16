@@ -58,11 +58,6 @@ listing, download or check fails the run without retrying; rerun it.
 
 The workflow refuses to sign when the key does not match `keys/10sense.pub`.
 
-`.github/workflows/packages-pushed.yml` and the `packages` branch belong to
-the previous setup, in which the source repo pushed the packages here with a
-deploy key. Publish no longer reads them; they are removed once the source
-repo starts Publish by dispatch.
-
 ## Rotating the key
 
 Generate a new key, replace `keys/10sense.pub` and `PKG_SIGNING_KEY` together,
