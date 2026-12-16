@@ -14,7 +14,8 @@ name: Publish
 #
 # The catalog is rebuilt from scratch every time, from every package under
 # releases/ on the packages branch that is identical to the asset of the same
-# name on a release of SOURCE_REPO, so nothing has to be kept in step by hand.
+# name on a release of SOURCE_REPO and attested by its release workflow, so
+# nothing has to be kept in step by hand.
 
 on:
   workflow_dispatch:
@@ -38,9 +39,19 @@ concurrency:
 
 env:
   FREEBSD_RELEASE: '15.0'
-  # Every package must match an asset of a release of this repo (see
+  # Every package must match an asset of a release of this repo and carry a
+  # build provenance attestation from its release workflow on main (see
   # "Collect and verify the released packages").
   SOURCE_REPO: 10sense/10sense
+  SOURCE_WORKFLOW: 10sense/10sense/.github/workflows/release.yml
+  # Packages released before the release workflow made attestations. They
+  # are accepted by exact SHA-256 instead (each matched its immutable release
+  # when this list was written). Never add to this list.
+  PRE_ATTESTATION_SHA256: >-
+    e5fed1680326e7c565e3d33ea0eb5f3e1592f9e542f584b22c1a291538cda19b
+    16bbaccfc7c1968d54df606196273d75adf4f571333e06bf146e3e0aba44657a
+    e09d50cf378915c25a7346745a325abf7ea0de37d64f266a0248bb70b1728662
+    4a8244aa77c91b9805ce2fb5cac178de3dec0aa6e52b77b26f4c6b367d33ece7
 
 jobs:
   build:
@@ -64,17 +75,22 @@ jobs:
       #
       # SHA256SUMS comes from the same branch as the package, so it only shows
       # the files are intact, not who made them: whoever holds the deploy key
-      # could write both. So each package must also be byte-identical to the
-      # asset of the same name on the v<version> release of SOURCE_REPO, which
-      # only the source repo's release workflow on main can create. The source
-      # repo is named here, not taken from release.json, because the branch
-      # cannot vouch for itself.
-      # - A package that differs from its release asset fails the run: the
-      #   branch was written by something other than the release workflow.
-      # - A version with no source release, or no such asset, is left out of
-      #   the catalog with a warning, so a release deleted at the source is
-      #   withdrawn from firewalls on the next publish.
-      # Only os-10sense-<version>.pkg is taken from each directory.
+      # could write both. So each package must also be:
+      # 1. byte-identical to the asset of the same name on the v<version>
+      #    release of SOURCE_REPO. A package that differs fails the run. A
+      #    version with no such release or asset is left out of the catalog
+      #    with a warning, so a release deleted at the source is withdrawn
+      #    from firewalls on the next publish.
+      # 2. covered by a build provenance attestation signed for
+      #    SOURCE_WORKFLOW running on main, on a GitHub-hosted runner. A
+      #    release asset alone is not enough: anyone with write access to
+      #    SOURCE_REPO can upload one by hand, but only that workflow on main
+      #    can produce the attestation. A package without one fails the run,
+      #    except the few released before attestations, which are pinned by
+      #    SHA-256 in PRE_ATTESTATION_SHA256.
+      # The source repo and workflow are named here, not taken from
+      # release.json, because the branch cannot vouch for itself. Only
+      # os-10sense-<version>.pkg is taken from each directory.
       - name: Collect and verify the released packages
         env:
           GH_TOKEN: ${{ github.token }}
@@ -111,8 +127,24 @@ jobs:
               echo "::error::$dir/$name differs from the $tag release asset of $SOURCE_REPO"
               exit 1
             fi
+            sum=$(sha256sum "$dir/$name" | cut -d' ' -f1)
+            case " $(echo $PRE_ATTESTATION_SHA256) " in
+              *" $sum "*)
+                echo "$tag: $name matches $SOURCE_REPO; released before attestations, accepted by SHA-256"
+                ;;
+              *)
+                if ! gh attestation verify "$dir/$name" \
+                  --repo "$SOURCE_REPO" \
+                  --signer-workflow "$SOURCE_WORKFLOW" \
+                  --source-ref refs/heads/main \
+                  --deny-self-hosted-runners >/dev/null; then
+                  echo "::error::$dir/$name has no build provenance attestation from $SOURCE_WORKFLOW on main"
+                  exit 1
+                fi
+                echo "$tag: $name matches $SOURCE_REPO and is attested by $SOURCE_WORKFLOW on main"
+                ;;
+            esac
             cp "$dir/$name" site/All/
-            echo "$tag: $name verified against $SOURCE_REPO"
             found=1
           done
           if [ "$found" = 0 ]; then
