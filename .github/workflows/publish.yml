@@ -52,7 +52,11 @@ env:
     e09d50cf378915c25a7346745a325abf7ea0de37d64f266a0248bb70b1728662
     4a8244aa77c91b9805ce2fb5cac178de3dec0aa6e52b77b26f4c6b367d33ece7
   # How many versions the catalog holds: the newest by version number.
-  KEEP: '5'
+  # Keep it at 1. The OPNsense plugin page lists `pkg rquery` output keyed by
+  # package name, so the last line wins, and pkg sorts versions as text:
+  # with 0.9 and 0.14 both in the catalog the page showed 0.9 while
+  # `pkg install` installed 0.14. Older versions stay on their releases.
+  KEEP: '1'
 
 jobs:
   build:
